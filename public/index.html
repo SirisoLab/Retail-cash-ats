@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retail ATS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <div class="brandmark">
+      <div class="logo" aria-hidden="true"><span>A</span><i></i></div>
+      <div>
+        <h1>Retail <em>ATS</em></h1>
+        <div class="sub" id="dbname">Memuat…</div>
+      </div>
+    </div>
+
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button class="mode" data-mode="quick" role="tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+        Cek cepat</button>
+      <button class="mode" data-mode="list" role="tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        Daftar harga</button>
+    </div>
+
+    <div class="today" id="today"></div>
+
+    <div class="syncpill" id="syncpill" aria-live="polite">
+      <span class="pulse" id="pulse"></span>
+      <span id="syncinfo">Memuat…</span>
+      <div class="bar"><i id="syncbar"></i></div>
+    </div>
+
+    <div class="actions">
+      <button id="btnToggle" class="btn" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        Koefisien &amp; Diskon
+      </button>
+      <details class="menu" id="dataMenu">
+        <summary class="btn">Data <span aria-hidden="true">▾</span></summary>
+        <div class="menu-pop">
+          <button id="btnImport">Impor Excel PL…<small>Harga PL semua brand (file Harga PL + Disc)</small></button>
+          <button id="btnImportManual">Impor PL manual…<small>CSV/Excel dengan kolom Kode &amp; Harga PL</small></button>
+          <button id="btnCsv">Ekspor tabel ke CSV<small>Sesuai filter yang sedang aktif</small></button>
+        </div>
+      </details>
+      <button id="btnSync" class="btn primary">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/></svg>
+        Tarik data Accurate
+      </button>
+      <input type="file" id="fileImport" accept=".xlsx" hidden>
+      <input type="file" id="fileManual" accept=".csv,.xlsx" hidden>
+    </div>
+  </header>
+
+  <div class="stats" id="stats">
+    <button class="stat s-total" id="stTotal" title="Klik untuk reset filter">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span>
+      <span class="txt"><span class="lbl">Produk aktif</span><b id="vTotal">–</b><small>Persediaan, tidak nonaktif</small></span>
+    </button>
+    <button class="stat s-stock" id="stStock" title="Klik untuk menyaring">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="7" height="9" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg></span>
+      <span class="txt"><span class="lbl">Ada stok</span><b id="vStock">–</b><small>Siap dijual hari ini</small></span>
+    </button>
+    <button class="stat s-nobase" id="stNoBase" title="Klik untuk menyaring">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="7.5" x2="12" y2="12.5"/><circle cx="12" cy="16" r=".6" fill="currentColor"/></svg></span>
+      <span class="txt"><span class="lbl">Belum ada harga dasar</span><b id="vNoBase">–</b><small>Perlu PL manual</small></span>
+    </button>
+    <button class="stat s-manual" id="stManual">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span>
+      <span class="txt"><span class="lbl">PL manual</span><b id="vManual">–</b><small>Ditimpa dari tabel / impor</small></span>
+    </button>
+  </div>
+
+  <!-- ================= MODE CEK CEPAT ================= -->
+  <main class="quick" id="quickMain">
+    <section class="q-left">
+      <label class="bigsearch">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+        <input type="search" id="kq" placeholder="Ketik / scan kode atau nama produk… mis. LR2K0303, MCB 16A" autocomplete="off" spellcheck="false">
+        <kbd>F2</kbd>
+      </label>
+      <div class="q-filters">
+        <select id="kBrand" aria-label="Brand"></select>
+        <select id="kWh" aria-label="Gudang" title="Stok di daftar mengikuti gudang ini"></select>
+        <label class="chip solo"><input type="checkbox" id="kStock"><span>Hanya ada stok</span></label>
+        <span id="kCount" class="count"></span>
+      </div>
+      <div class="q-list" id="kList" role="listbox" aria-label="Hasil pencarian"></div>
+      <div class="q-keys"><kbd>↑</kbd><kbd>↓</kbd> pilih produk · <kbd>1</kbd>–<kbd>5</kbd> salin harga · <kbd>Esc</kbd> hapus pencarian</div>
+    </section>
+
+    <section class="q-detail" id="kDetail" aria-live="polite"></section>
+  </main>
+
+  <!-- ================= MODE DAFTAR HARGA ================= -->
+  <main class="main" id="listMain">
+    <section class="card table-card">
+      <div class="toolbar">
+        <label class="search">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+          <input type="search" id="q" placeholder="Cari kode, nama, atau SKU…" autocomplete="off">
+        </label>
+        <select id="fBrand" aria-label="Brand"></select>
+        <select id="fLine" aria-label="Lini produk"></select>
+        <select id="fWh" aria-label="Gudang" title="Pilih gudang: kolom Stok & filter Ada stok mengikuti gudang ini"><option value="">Semua gudang</option></select>
+        <select id="fType" aria-label="Jenis item">
+          <option value="">Semua jenis</option>
+          <option value="Persediaan" selected>Persediaan</option>
+          <option value="Non Persediaan">Non Persediaan</option>
+          <option value="Jasa">Jasa</option>
+        </select>
+        <div class="chips">
+          <label class="chip"><input type="checkbox" id="fStock"><span>Ada stok</span></label>
+          <label class="chip"><input type="checkbox" id="fPrice"><span>Ada harga</span></label>
+          <label class="chip"><input type="checkbox" id="fNoBase"><span>Tanpa harga dasar</span></label>
+          <label class="chip"><input type="checkbox" id="fSusp" checked><span>Sembunyikan nonaktif</span></label>
+        </div>
+        <button class="link" id="btnReset" title="Kembalikan semua filter">Reset filter</button>
+        <span id="count" class="count"></span>
+      </div>
+
+      <div class="tablewrap" id="tablewrap">
+        <table id="prodTable">
+          <thead id="prodHead"></thead>
+          <tbody id="prodBody"></tbody>
+        </table>
+      </div>
+
+      <div class="pager">
+        <label class="ps">Baris <select id="pageSize"><option>50</option><option selected>100</option><option>200</option><option>500</option></select></label>
+        <div class="pg">
+          <button id="first" class="btn sm" title="Halaman pertama">«</button>
+          <button id="prev" class="btn sm">‹ Sebelumnya</button>
+          <span id="pageinfo"></span>
+          <button id="next" class="btn sm">Berikutnya ›</button>
+        </div>
+        <span class="legend"><i class="ok"></i>PL Excel <i class="warn"></i>Belum ada PL <i class="acc"></i>Manual</span>
+      </div>
+    </section>
+  </main>
+
+  <aside class="drawer" id="drawer" hidden>
+    <div class="drawer-handle" id="drawerHandle" title="Tarik untuk mengubah tinggi" role="separator"></div>
+    <div class="drawer-head">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="brand" role="tab">Koefisien &amp; diskon per brand</button>
+        <button class="tab" data-tab="rules" role="tab">Aturan per lini produk</button>
+      </div>
+      <span class="hint live">Harga di tabel berubah langsung &amp; tersimpan otomatis</span>
+      <div class="dh-actions">
+        <button class="icon" id="btnDrawerMax" title="Perbesar / perkecil">⤢</button>
+        <button class="icon" id="btnDrawerClose" title="Tutup">✕</button>
+      </div>
+    </div>
+
+    <div class="drawer-body">
+      <div class="panel" id="panelBrand">
+        <p class="hint">
+          <b>Harga PL</b> = harga dasar × (1 + koefisien%). <b>Harga diskon</b> = (PL ÷ (1 + PPN%)) × (1 − diskon%), dibulatkan ke atas.
+          Kosongkan diskon bila tingkat itu tidak dipakai. Baris <b>Semua brand</b> menimpa semua brand sekaligus.
+        </p>
+        <div class="tablewrap"><table class="cfg" id="cfgTable"></table></div>
+        <p id="importInfo" class="hint"></p>
+      </div>
+
+      <div class="panel" id="panelRules" hidden>
+        <div class="rules-top">
+          <label>Brand <select id="ruleBrand"></select></label>
+          <button id="btnAddRule" class="btn sm">+ Tambah aturan</button>
+          <button id="btnUnmatched" class="btn sm">Lihat item tanpa aturan</button>
+          <span id="ruleNone" class="hint"></span>
+        </div>
+        <p class="hint">
+          Item dicocokkan ke lini lewat <b>awalan kode</b> (mis. <code>LR2</code> mencakup LR2K, LR2D…) atau <b>kata di nama</b>.
+          Awalan kode diutamakan; kalau beberapa cocok, yang terpanjang menang. Baris bertanda ✔ <b>Cek</b> adalah pemetaan tebakan.
+          Pisahkan beberapa awalan/kata dengan koma. PPN dan pembulatan mengikuti brand.
+        </p>
+        <div class="tablewrap"><table class="cfg" id="ruleTable"></table></div>
+      </div>
+    </div>
+  </aside>
+
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+<script src="quick.js"></script>
+</body>
+</html>

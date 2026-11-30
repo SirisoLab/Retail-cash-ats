@@ -1,0 +1,14 @@
+{
+  "name": "retail-ats",
+  "version": "1.0.0",
+  "description": "Retail ATS - produk, stok & harga dari Accurate Online dengan koefisien dan diskon yang bisa diatur",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "import-pl": "node scripts/import-pl.js"
+  },
+  "dependencies": {
+    "xlsx": "^0.18.5"
+  }
+}

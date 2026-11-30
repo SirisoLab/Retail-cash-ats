@@ -1,0 +1,6 @@
+.env
+node_modules/
+# data bisnis (stok, price list Excel, PL manual, skema diskon tersimpan): tidak ikut ke git
+data/
+*.xlsx
+*.pdf
