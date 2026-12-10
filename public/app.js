@@ -1,5 +1,15 @@
 // Retail - ATS front-end
 const $ = (id) => document.getElementById(id);
+
+// Semua permintaan ke server: header anti-CSRF + cookie sesi; sesi habis -> kembali ke halaman login.
+{
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (url, opt = {}) => {
+    const r = await nativeFetch(url, { ...opt, credentials: 'same-origin', headers: { ...(opt.headers || {}), 'X-ATS-Request': '1' } });
+    if (r.status === 401 && String(url).startsWith('/api/')) { location.replace('/login.html'); throw new Error('Sesi berakhir, silakan login lagi'); }
+    return r;
+  };
+}
 let pageSize = 100;
 const fmt = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
 const rp = (n) => (n == null ? '–' : 'Rp ' + fmt.format(n));
@@ -46,78 +56,14 @@ let page = 0;
 let sort = { key: 'no', dir: 1 };
 let saveTimer = null;
 
-// ---------- aturan per lini produk ----------
-// Item dicocokkan ke aturan lewat awalan kode (prioritas) atau kata di nama. Awalan/kata terpanjang menang.
-const ruleCache = new Map();
-const ruleSets = new Map();
-const normKey = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const splitList = (s) => String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-
-function resetRules() {
-  ruleCache.clear();
-  ruleSets.clear();
-}
-
-function compiledRules(brand) {
-  let set = ruleSets.get(brand.id);
-  if (!set) {
-    set = brand.rules.map((r) => ({
-      r,
-      pf: splitList(r.prefixes).map(normKey).filter(Boolean),
-      wd: splitList(r.words).map((w) => w.toUpperCase()),
-    }));
-    ruleSets.set(brand.id, set);
-  }
-  return set;
-}
-
-function itemCodes(it) {
-  // "SE DOMF01102, MCB..." / "SE- C100N320FM, ..." -> kode setelah awalan brand; juga dari kode item "SE-DOMF01102"
-  const out = [];
-  const m = String(it.name ?? '').match(/^\s*[A-Za-z]+[\s-]+([^,\s]+)/);
-  if (m) out.push(normKey(m[1]));
-  out.push(normKey(String(it.no ?? '').replace(/^[A-Za-z]+-/, '')));
-  return out.filter(Boolean);
-}
-
-function ruleFor(it) {
-  const b = brandMap.get(it.brand);
-  if (!b?.rules?.length) return null;
-  if (ruleCache.has(it.id)) return ruleCache.get(it.id);
-  const codes = itemCodes(it);
-  const text = ' ' + String(it.name ?? '').toUpperCase() + ' ';
-  let best = null, bestScore = 0;
-  for (const { r, pf, wd } of compiledRules(b)) {
-    let s = 0;
-    for (const p of pf) if (p.length + 1000 > s && codes.some((c) => c.startsWith(p))) s = 1000 + p.length;
-    if (!s) for (const w of wd) if (w.length > s && text.includes(w)) s = w.length;
-    if (s > bestScore) { bestScore = s; best = r; }
-  }
-  ruleCache.set(it.id, best);
-  return best;
-}
-
-// ---------- hitung harga ----------
-function roundUp(x, step) {
-  x = Math.round(x * 1e6) / 1e6; // buang noise floating point
-  return step > 0 ? Math.ceil(x / step) * step : Math.round(x);
-}
-
-function priceOf(it) {
-  const b = brandMap.get(it.brand) || brandMap.get('umum');
-  const rule = ruleFor(it);
-  const base = it.manual ?? it.pl ?? null; // manual > Excel PL (harga jual Accurate tidak dipakai)
-  const sk = rule || b; // koefisien & diskon dari aturan lini bila ada, PPN & pembulatan dari brand
-  const info = { koef: sk?.koef || 0, ppn: b?.ppn || 0, disc: config.tierNames.map((_, i) => (sk?.disc?.[i] == null || sk.disc[i] === '' ? null : sk.disc[i])) };
-  if (!base) return { base: null, src: null, plk: null, tiers: config.tierNames.map(() => null), rule, ...info };
-  const plk = base * (1 + (sk?.koef || 0) / 100);
-  const net = plk / (1 + (b?.ppn || 0) / 100);
-  const tiers = config.tierNames.map((_, i) => {
-    const d = sk?.disc?.[i];
-    return d == null || d === '' ? null : roundUp(net * (1 - d / 100), b.round || 0);
-  });
-  return { base, src: it.manual != null ? 'manual' : 'excel', plk: Math.round(plk), tiers, rule, ...info };
-}
+// ---------- aturan per lini & hitung harga ----------
+// Rumusnya ada di pricing.js (dipakai juga oleh API harga di server), di sini hanya disambungkan ke config aktif.
+const pricer = ATSPricing.createPricer(() => config, (id) => brandMap.get(id));
+const roundUp = ATSPricing.roundUp;
+function resetRules() { pricer.reset(); }
+function ruleFor(it) { return pricer.ruleFor(it); }
+function koefOf(it, rule, b) { return pricer.koefOf(it, rule, b); }
+function priceOf(it) { return pricer.priceOf(it); }
 
 const autoBase = (it) => it.pl ?? null;
 
@@ -306,7 +252,7 @@ function renderTable(refilter = true) {
     const srcCls = p.src === 'excel' ? 'src-excel' : p.src === 'manual' ? 'src-manual' : 'src-acc';
     const ab = autoBase(it);
     const srcTip = it.manual != null ? 'Diisi manual. Kosongkan untuk kembali ke harga otomatis.'
-      : it.pl != null ? `Otomatis dari Excel (SKU ${it.sku}). Ketik angka untuk menimpa.`
+      : it.pl != null ? `Otomatis dari ${it.plSrc === 'pl2' ? 'Price List Schneider (PL tambahan)' : 'Excel'} (SKU ${it.sku}). Ketik angka untuk menimpa.`
       : 'Belum ada harga PL di Excel. Ketik untuk mengisi.';
     const ph = ab != null ? fmt.format(ab) : 'isi PL';
     return `<tr data-id="${it.id}">
@@ -497,6 +443,12 @@ $('btnUnmatched').onclick = () => {
 };
 
 // ---------- CSV ----------
+$('btnLogout').onclick = async () => {
+  try { await fetch('/api/logout', { method: 'POST' }); } catch { /* tetap keluar */ }
+  location.replace('/login.html');
+};
+fetch('/api/me').then((r) => r.json()).then((d) => { if (d.user) $('whoami').textContent = `Masuk sebagai ${d.user}`; }).catch(() => {});
+
 $('btnCsv').onclick = () => {
   const cols = headerCols();
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -549,6 +501,7 @@ async function refreshStatus() {
       (s.pl.ambiguous ? `, ${s.pl.ambiguous} SKU ganda dilewati.` : '.') +
       ' Item tanpa kecocokan belum punya harga sampai PL-nya diisi manual.'
     : 'Belum ada harga PL dari Excel. Klik "Impor Excel PL"; tanpa itu, produk belum punya harga dasar (bisa diisi manual).';
+  if (s.plExtra) $('importInfo').textContent += ` PL tambahan (${s.plExtra.title || 'Price List Schneider'}): ${fmt.format(s.plExtra.count)} kode, ${fmt.format(s.plExtra.added)} item yang tadinya tanpa harga kini terisi.`;
   if (s.manual) $('importInfo').textContent += ` Harga PL manual: ${fmt.format(s.manual)} item (menimpa Excel).`;
   return s;
 }
@@ -589,7 +542,9 @@ $('fileImport').onchange = async (e) => {
   const x = await r.json();
   await refreshStatus();
   await loadProducts();
-  toast(`Impor Excel PL selesai: ${fmt.format(x.count)} SKU, ${fmt.format(x.matched)} cocok dengan item Accurate.`);
+  toast(x.kind === 'extra'
+    ? `PL tambahan Schneider diimpor: ${fmt.format(x.count)} kode, ${fmt.format(x.matched)} cocok dengan item Accurate, ${fmt.format(x.added)} item baru punya harga.`
+    : `Impor Excel PL selesai: ${fmt.format(x.count)} SKU, ${fmt.format(x.matched)} cocok dengan item Accurate.`);
 };
 
 // impor PL manual dari CSV / Excel (kolom "Kode" + "Harga PL")
@@ -614,6 +569,7 @@ $('fileManual').onchange = async (e) => {
   config = await (await fetch('/api/config')).json();
   const pad = (o) => { while (o.disc.length < config.tierNames.length) o.disc.push(null); };
   config.brands.forEach((b) => { pad(b); (b.rules || []).forEach(pad); });
+  if (!config.itemKoef || typeof config.itemKoef !== 'object') config.itemKoef = {}; // koef khusus per produk
   brandMap = new Map(config.brands.map((b) => [b.id, b]));
   renderConfig();
   renderLineFilter();

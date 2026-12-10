@@ -50,7 +50,10 @@ export function matchItems(items, plEntries) {
       const e = map.get(k);
       if (e && e.brand === itemBrand && (!best || k.length > best.k.length)) best = { k, e };
     }
-    if (best) result[it.id] = { brand: best.e.brand, sku: best.e.sku, pl: best.e.pl };
+    if (best) {
+      result[it.id] = { brand: best.e.brand, sku: best.e.sku, pl: best.e.pl };
+      if (best.e.koef != null) result[it.id].koef = best.e.koef; // koefisien per baris dari Excel (FORT)
+    }
   }
   return { matches: result, ambiguous: ambiguous.size };
 }

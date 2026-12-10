@@ -2,10 +2,14 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { AccurateClient } from './src/accurate.js';
-import { ROOT, readJson, writeJson, loadConfig } from './src/store.js';
-import { parseWorkbook, parseSimpleTable, normalizeKey } from './src/importer.js';
-import { matchItems, brandFromName } from './src/matcher.js';
+import { ROOT, DATA_DIR, readJson, writeJson, loadConfig } from './src/store.js';
+import { parseWorkbook, parseSimpleTable, parseSchneiderPriceList, normalizeKey } from './src/importer.js';
+import { matchItems } from './src/matcher.js';
+import { login, sessionUser, destroySession, hasUsers } from './src/auth.js';
+import { keyFromRequest, checkKey, setRateLimit } from './src/apikeys.js';
+import { buildProducts, makePricing, priceRow, PPN_RATE } from './src/catalog.js';
 
 // ---- .env ----
 function loadEnv() {
@@ -28,21 +32,43 @@ if (!env.ACCURATE_API_TOKEN || !env.ACCURATE_SIGNATURE_SECRET) {
 const accurate = new AccurateClient({
   token: env.ACCURATE_API_TOKEN, secret: env.ACCURATE_SIGNATURE_SECRET, dbId: env.ACCURATE_DB_ID,
 });
+setRateLimit(env.API_RATE_PER_MIN);
 
 // ---- state ----
 let cache = readJson('cache.json', { items: [], syncedAt: null });
 let pl = readJson('pl.json', { entries: [], importedAt: null, report: [], ambiguous: 0 });
 let matches = readJson('matches.json', {});
+// PL tambahan: price list resmi Schneider (Material Reference + Price List). Prioritas di bawah file "Harga PL + Disc".
+let plx = readJson('pl-extra.json', { entries: [], importedAt: null, title: null });
 let manual = readJson('manual-pl.json', {}); // itemId -> harga PL yang diisi manual (prioritas tertinggi)
 const sync = { running: false, phase: null, done: 0, total: 0, error: null };
 
+let dataVersion = 0; // naik setiap item / harga PL / PL manual berubah (indeks kode API dibangun ulang)
+
 function rematch() {
+  dataVersion++;
   const r = matchItems(cache.items, pl.entries);
   matches = r.matches;
   pl.ambiguous = r.ambiguous;
+  if (plx.entries.length) {
+    // PL tambahan hanya mengisi item yang belum punya harga; deskripsinya disimpan untuk semua item yang cocok
+    // (dipakai menebak lini produk bila nama item di Accurate kurang jelas).
+    const x = matchItems(cache.items, plx.entries);
+    const bySku = new Map(plx.entries.map((e) => [normalizeKey(e.sku), e]));
+    let added = 0;
+    for (const [id, m] of Object.entries(x.matches)) {
+      const desc = bySku.get(normalizeKey(m.sku))?.desc || undefined;
+      if (matches[id]) { if (desc) matches[id].desc = desc; continue; }
+      matches[id] = { ...m, src: 'pl2', desc };
+      added++;
+    }
+    Object.assign(plx, { matched: Object.keys(x.matches).length, added, ambiguous: x.ambiguous });
+  }
   writeJson('matches.json', matches);
   writeJson('pl.json', pl);
 }
+// cocokkan ulang saat server mulai: hasil impor lewat terminal (npm run import-pl) dan PL tambahan selalu digabung
+if (cache.items.length && (pl.entries.length || plx.entries.length)) rematch();
 
 // ---- sinkronisasi Accurate ----
 const FIELDS = 'id,no,name,unitPrice,availableToSell,itemTypeName,suspended';
@@ -179,31 +205,98 @@ async function liveStock(id) {
 }
 
 // ---- API ----
-const json = (res, code, body) => {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(body));
-};
-const readBody = (req) => new Promise((resolve, reject) => {
+// Kirim respons, dikompres (brotli/gzip) bila browser/Cloudflare menerimanya. Lewat Cloudflare Tunnel, upload kantor
+// yang terbatas jadi penghambat: /api/products 4,6 MB -> ±0,6 MB setelah dikompres.
+function send(res, code, headers, buf) {
+  const ae = String(res.req?.headers['accept-encoding'] || '');
+  if (buf.length > 1024 && /json|text|javascript|svg/.test(headers['Content-Type'] || '')) {
+    if (/\bbr\b/.test(ae)) {
+      buf = zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } });
+      headers['Content-Encoding'] = 'br';
+    } else if (/\bgzip\b/.test(ae)) {
+      buf = zlib.gzipSync(buf, { level: 6 });
+      headers['Content-Encoding'] = 'gzip';
+    }
+    headers.Vary = 'Accept-Encoding';
+  }
+  headers['Content-Length'] = buf.length;
+  res.writeHead(code, headers);
+  res.end(buf);
+}
+// API tidak boleh disimpan cache (Cloudflare / browser): data stok & harga harus selalu terbaru
+const json = (res, code, body) =>
+  send(res, code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(body)));
+// Baca isi request dengan batas ukuran (mencegah memori habis karena upload raksasa)
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const LIMIT_JSON = 512 * 1024, LIMIT_FILE = 30 * 1024 * 1024;
+const readBody = (req, limit = LIMIT_JSON) => new Promise((resolve, reject) => {
+  if (Number(req.headers['content-length'] || 0) > limit) { req.resume(); return reject(new HttpError(413, 'File terlalu besar')); }
   const chunks = [];
-  req.on('data', (c) => chunks.push(c));
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > limit) { req.destroy(); reject(new HttpError(413, 'File terlalu besar')); } else chunks.push(c);
+  });
   req.on('end', () => resolve(Buffer.concat(chunks)));
   req.on('error', reject);
 });
+const readJsonBody = async (req) => {
+  try { return JSON.parse((await readBody(req)).toString('utf8')); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, 'Data tidak valid'); }
+};
 
-function products() {
-  return cache.items.map((it) => {
-    const m = matches[it.id];
-    return {
-      id: it.id, no: it.no, name: it.name, type: it.type, stock: it.stock, price: it.price,
-      suspended: it.suspended,
-      brand: m?.brand || brandFromName(it) || 'umum',
-      sku: m?.sku || null,
-      pl: m?.pl || null,
-      manual: manual[it.id] ?? null,
-      wh: it.wh || null,
-    };
-  });
+// ---- keamanan ----
+// Lewat Cloudflare Tunnel request datang dari cloudflared lokal; IP asli ada di CF-Connecting-IP.
+// Header itu hanya dipercaya bila koneksinya memang dari mesin ini (loopback).
+function clientIp(req) {
+  const remote = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const local = remote === '127.0.0.1' || remote === '::1';
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  return local && cf && cf.length < 64 ? cf : remote;
 }
+const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https' || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''));
+const cookieName = (req) => (isHttps(req) ? '__Host-ats_sid' : 'ats_sid');
+function readCookie(req) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    const k = part.slice(0, i).trim();
+    if (k === '__Host-ats_sid' || k === 'ats_sid') return part.slice(i + 1).trim();
+  }
+  return null;
+}
+const sessionCookie = (req, token, maxAge) =>
+  `${cookieName(req)}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+
+function securityHeaders(req, res) {
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:", "connect-src 'self'",
+    "manifest-src 'self'", "worker-src 'self'",
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; '));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+}
+
+// Anti CSRF: request yang mengubah data wajib membawa header X-ATS-Request (tidak bisa dikirim situs lain tanpa
+// izin CORS, yang memang tidak pernah diberikan) dan, bila ada, Origin harus sama dengan alamat aplikasi.
+function sameOrigin(req) {
+  if (req.headers['x-ats-request'] !== '1') return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+// file yang boleh dibuka tanpa login: halaman login & tampilannya, plus manifest/ikon/service worker PWA
+// (browser mengambil manifest & ikon tanpa cookie, jadi harus terbuka; isinya tidak memuat data apa pun)
+const PUBLIC_FILES = new Set(['/login.html', '/login.js', '/style.css', '/pwa.js', '/sw.js', '/manifest.webmanifest']);
+const isPublicFile = (p) => PUBLIC_FILES.has(p) || /^\/icons\/[a-z0-9-]+\.png$/.test(p);
+
+const products = () => buildProducts(cache.items, matches, manual);
 
 // Cocokkan kode dari file impor ke item Accurate: kode item persis, kode tanpa awalan brand ("SE-LR2K0303" -> "LR2K0303"),
 // lalu kode pertama di nama item. Kode yang cocok ke lebih dari satu item dianggap ambigu dan dilewati.
@@ -235,15 +328,167 @@ function importManual(rows) {
   return res;
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+// ---- API harga untuk sistem lain (/api/v1, pakai API key; dokumentasi: docs/API.md) ----
+// Rumus harga: public/pricing.js (sama dengan aplikasi web), lewat src/catalog.js.
+// config dibaca ulang hanya bila data/config.json berubah (disimpan dari aplikasi) atau data item berubah
+const priceState = { key: null };
+function pricing() {
+  let mtime = 0;
+  try { mtime = fs.statSync(path.join(DATA_DIR, 'config.json')).mtimeMs; } catch { /* belum ada */ }
+  const key = `{mtime}:{dataVersion}`;
+  if (priceState.key !== key) Object.assign(priceState, { key }, makePricing());
+  return priceState;
+}
+// indeks kode: kode item Accurate persis, lalu kode tanpa awalan brand / kode di nama item / kode di price list
+let codeIdx = { v: -1 };
+function codeIndex() {
+  if (codeIdx.v === dataVersion) return codeIdx;
+  const exact = new Map(), loose = new Map();
+  const add = (map, k, id) => { if (!k) return; const a = map.get(k); if (!a) map.set(k, [id]); else if (!a.includes(id)) a.push(id); };
+  for (const it of cache.items) {
+    add(exact, normalizeKey(it.no), it.id);
+    add(loose, normalizeKey(String(it.no).replace(/^[A-Za-z]+-/, '')), it.id);
+    const m = String(it.name ?? '').match(/^\s*[A-Za-z]+[\s-]+([^,\s]+)/);
+    if (m) add(loose, normalizeKey(m[1]), it.id);
+    if (matches[it.id]?.sku) add(loose, normalizeKey(matches[it.id].sku), it.id);
+  }
+  codeIdx = { v: dataVersion, exact, loose };
+  return codeIdx;
+}
+
+const tierArr = (P, fn) => P.cfg.tierNames.map((name, i) => fn(name, i));
+const apiItem = priceRow;
+
+const flag = (v) => /^(1|true|yes|ya)$/i.test(String(v ?? ''));
+function apiPrices(sp) {
+  const P = pricing();
+  const all = products();
+  const byId = new Map(all.map((x) => [x.id, x]));
+  let list, notFound = null;
+  const codes = sp.get('code');
+  if (codes != null) {
+    const want = [...new Set(codes.split(',').map((s) => s.trim()).filter(Boolean))];
+    if (!want.length) throw new HttpError(400, 'Parameter code kosong');
+    if (want.length > 200) throw new HttpError(400, 'Maksimal 200 kode per permintaan');
+    const idx = codeIndex();
+    const seen = new Set();
+    list = []; notFound = [];
+    for (const c of want) {
+      const k = normalizeKey(c);
+      const ids = idx.exact.get(k) || idx.loose.get(k);
+      if (!ids) { notFound.push(c); continue; }
+      for (const id of ids) if (!seen.has(id) && byId.has(id)) { seen.add(id); list.push(byId.get(id)); }
+    }
+  } else {
+    list = all;
+  }
+  const brand = sp.get('brand');
+  if (brand) {
+    if (!P.brands.has(brand)) throw new HttpError(400, `Brand "${brand.slice(0, 40)}" tidak dikenal. Lihat /api/v1/brands`);
+    list = list.filter((x) => x.brand === brand);
+  }
+  const q = String(sp.get('q') || '').trim().toUpperCase().slice(0, 100);
+  if (q) {
+    const words = q.split(/\s+/);
+    list = list.filter((x) => { const t = `${x.no} ${x.name} ${x.sku || ''}`.toUpperCase(); return words.every((w) => t.includes(w)); });
+  }
+  if (!flag(sp.get('include_suspended'))) list = list.filter((x) => !x.suspended);
+  if (flag(sp.get('in_stock'))) list = list.filter((x) => x.stock > 0);
+  if (flag(sp.get('has_price'))) list = list.filter((x) => (x.manual ?? x.pl) != null);
+
+  const limit = Math.min(1000, Math.max(1, parseInt(sp.get('limit'), 10) || 100));
+  const total = list.length, pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.max(1, parseInt(sp.get('page'), 10) || 1);
+  const items = list.slice((page - 1) * limit, page * limit).map((x) => apiItem(x, P));
+  return { currency: 'IDR', ppnRate: PPN_RATE, syncedAt: cache.syncedAt, total, page, pages, limit, items, ...(notFound ? { notFound } : {}) };
+}
+
+function apiBrands() {
+  const P = pricing();
+  const discs = (sk) => tierArr(P, (name, i) => ({ name, discount: sk?.disc?.[i] == null || sk.disc[i] === '' ? null : sk.disc[i] }));
+  return {
+    tierNames: P.cfg.tierNames, ppnRate: PPN_RATE,
+    brands: P.cfg.brands.map((b) => ({
+      id: b.id, name: b.name, koef: b.koef || 0, ppnDivisor: b.ppn || 0, round: b.round || 0, discounts: discs(b),
+      categories: (b.rules || []).map((r) => ({ id: r.id, name: r.name, koef: r.koef || 0, discounts: discs(r) })),
+    })),
+  };
+}
+
+function handleApiV1(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD'); return json(res, 405, { error: 'API harga hanya untuk membaca (GET)' }); }
+  const auth = checkKey(keyFromRequest(req), clientIp(req), url.pathname);
+  if (!auth.ok) {
+    if (auth.retryAfter) res.setHeader('Retry-After', String(auth.retryAfter));
+    if (auth.status === 401) res.setHeader('WWW-Authenticate', 'Bearer realm="retail-ats"');
+    return json(res, auth.status, { error: auth.error });
+  }
+  res.setHeader('X-RateLimit-Limit', String(auth.rate.limit));
+  res.setHeader('X-RateLimit-Remaining', String(auth.rate.remaining));
+  res.setHeader('X-RateLimit-Reset', String(auth.rate.reset));
+  const p = url.pathname.replace(/\/+$/, '');
+  if (p === '/api/v1/prices') return json(res, 200, apiPrices(url.searchParams));
+  if (p === '/api/v1/brands') return json(res, 200, apiBrands());
+  if (p === '/api/v1/status') {
+    const all = products();
+    return json(res, 200, {
+      key: auth.key.name, syncedAt: cache.syncedAt, stockSyncedAt: cache.whSyncedAt || null, plImportedAt: pl.importedAt,
+      items: all.length, itemsWithPrice: all.filter((x) => (x.manual ?? x.pl) != null).length,
+    });
+  }
+  return json(res, 404, { error: 'Endpoint tidak ada. Tersedia: /api/v1/prices, /api/v1/brands, /api/v1/status' });
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  securityHeaders(req, res);
   try {
+    if (!['GET', 'HEAD', 'POST', 'PUT'].includes(req.method)) { res.writeHead(405, { Allow: 'GET, HEAD, POST, PUT' }); return res.end(); }
+    const url = new URL(req.url, 'http://localhost');
+    const isApi = url.pathname.startsWith('/api/');
+    // API harga untuk sistem lain: pakai API key, bukan sesi login
+    if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) return handleApiV1(req, res, url);
+    if (isApi && req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) return json(res, 403, { error: 'Permintaan ditolak' });
+
+    // ---- login / logout (tanpa sesi) ----
+    if (url.pathname === '/api/auth-state' && req.method === 'GET') return json(res, 200, { ready: hasUsers() });
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      if (!hasUsers()) return json(res, 503, { error: 'Belum ada akun. Buat akun dulu di PC server (lihat README).' });
+      const body = await readJsonBody(req);
+      const r = await login(body?.username, body?.password, clientIp(req));
+      if (!r.ok) {
+        if (r.retryAfter) res.setHeader('Retry-After', String(r.retryAfter));
+        return json(res, r.status, { error: r.error, retryAfter: r.retryAfter || 0 });
+      }
+      res.setHeader('Set-Cookie', sessionCookie(req, r.token, 30 * 24 * 3600));
+      return json(res, 200, { ok: true, user: r.user });
+    }
+    if (url.pathname === '/api/logout' && req.method === 'POST') {
+      destroySession(readCookie(req));
+      res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- semua yang lain wajib login ----
+    const user = sessionUser(readCookie(req));
+    if (!user) {
+      if (isApi) return json(res, 401, { error: 'Silakan login' });
+      if (!isPublicFile(url.pathname)) {
+        if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(302, { Location: '/login.html', 'Cache-Control': 'no-store' }); return res.end(); }
+        res.writeHead(401, { 'Cache-Control': 'no-store' }); return res.end();
+      }
+    } else if (url.pathname === '/login.html') {
+      res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end();
+    }
+    if (url.pathname === '/api/me') return json(res, 200, { user });
+
     if (url.pathname === '/api/status') {
       return json(res, 200, {
         sync, syncedAt: cache.syncedAt, total: cache.items.length,
-        pl: { importedAt: pl.importedAt, count: pl.entries.length, report: pl.report, ambiguous: pl.ambiguous, matched: Object.keys(matches).length },
+        pl: { importedAt: pl.importedAt, count: pl.entries.length, report: pl.report, ambiguous: pl.ambiguous, matched: Object.values(matches).filter((m) => m.src !== 'pl2').length },
+        plExtra: plx.importedAt ? { importedAt: plx.importedAt, title: plx.title, count: plx.entries.length, matched: plx.matched || 0, added: plx.added || 0 } : null,
         manual: Object.keys(manual).length,
         db: accurate.dbName || null,
       });
@@ -267,14 +512,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/config') {
       if (req.method === 'GET') return json(res, 200, loadConfig());
       if (req.method === 'PUT') {
-        const cfg = JSON.parse((await readBody(req)).toString('utf8'));
-        if (!Array.isArray(cfg.brands) || !Array.isArray(cfg.tierNames)) return json(res, 400, { error: 'config tidak valid' });
+        const cfg = await readJsonBody(req);
+        if (!cfg || typeof cfg !== 'object' || !Array.isArray(cfg.brands) || !Array.isArray(cfg.tierNames)) return json(res, 400, { error: 'config tidak valid' });
         writeJson('config.json', cfg);
         return json(res, 200, { ok: true });
       }
     }
     if (url.pathname === '/api/manual-pl' && req.method === 'PUT') {
-      const { id, price } = JSON.parse((await readBody(req)).toString('utf8'));
+      const { id, price } = (await readJsonBody(req)) || {};
       if (!cache.items.some((i) => i.id === id)) return json(res, 404, { error: 'item tidak ditemukan' });
       if (price == null || price === '') delete manual[id];
       else if (Number.isFinite(Number(price)) && Number(price) > 0) manual[id] = Number(price);
@@ -283,30 +528,63 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, manual: manual[id] ?? null });
     }
     if (url.pathname === '/api/import-manual-pl' && req.method === 'POST') {
-      const rows = parseSimpleTable(await readBody(req));
+      const rows = parseSimpleTable(await readBody(req, LIMIT_FILE));
       const r = importManual(rows);
       return json(res, 200, { rows: rows.length, updated: r.updated, same: r.same, notFound: r.notFound.slice(0, 30), notFoundCount: r.notFound.length, ambiguous: r.ambiguous.slice(0, 30), ambiguousCount: r.ambiguous.length });
     }
     if (url.pathname === '/api/import-pl' && req.method === 'POST') {
-      const { entries, report } = parseWorkbook(await readBody(req));
+      const buf = await readBody(req, LIMIT_FILE);
+      const sp = parseSchneiderPriceList(buf);
+      if (sp) {
+        plx = { entries: sp.entries, importedAt: new Date().toISOString(), title: sp.title };
+        rematch();
+        writeJson('pl-extra.json', plx);
+        return json(res, 200, { kind: 'extra', title: plx.title, count: plx.entries.length, matched: plx.matched, added: plx.added });
+      }
+      const { entries, report } = parseWorkbook(buf);
       pl = { entries, report, importedAt: new Date().toISOString(), ambiguous: 0 };
       rematch();
       return json(res, 200, { count: entries.length, report, matched: Object.keys(matches).length, ambiguous: pl.ambiguous });
     }
 
     // statis
+    if (isApi) return json(res, 404, { error: 'Tidak ditemukan' });
     let file = url.pathname === '/' ? '/index.html' : url.pathname;
-    const full = path.join(ROOT, 'public', path.normalize(file));
-    if (!full.startsWith(path.join(ROOT, 'public'))) { res.writeHead(403); return res.end(); }
-    fs.readFile(full, (err, buf) => {
-      if (err) { res.writeHead(404); return res.end('Not found'); }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
-      res.end(buf);
+    const pub = path.join(ROOT, 'public');
+    const full = path.join(pub, path.normalize(file));
+    // hanya file di folder public, tanpa file tersembunyi (.xxx) dan tanpa keluar folder
+    if (!full.startsWith(pub + path.sep) || /[\\/]\./.test(full.slice(pub.length)) || !MIME[path.extname(full)]) { res.writeHead(404); return res.end('Not found'); }
+    fs.stat(full, (err, st) => {
+      if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
+      // Selalu dicek ulang ke server (ETag), supaya pembaruan aplikasi langsung terlihat lewat Cloudflare.
+      const etag = `"${st.mtimeMs.toString(36)}-${st.size.toString(36)}"`;
+      // HTML tanpa ETag: isinya memuat nomor versi file lain (?v=), jadi selalu dikirim ulang
+      const isHtml = path.extname(full) === '.html';
+      const headers = { 'Content-Type': MIME[path.extname(full)], 'Cache-Control': isHtml ? 'no-store' : 'no-cache' };
+      if (!isHtml) headers.ETag = etag;
+      if (!isHtml && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+      fs.readFile(full, (err2, buf) => {
+        if (err2) { res.writeHead(404); return res.end('Not found'); }
+        if (path.extname(full) === '.html') {
+          // tambahkan ?v=<waktu ubah> ke file aplikasi: cache lama (Cloudflare/browser) tidak terpakai setelah pembaruan
+          buf = Buffer.from(buf.toString('utf8').replace(/(src|href)="(pricing\.js|app\.js|quick\.js|login\.js|pwa\.js|style\.css)"/g, (m, attr, f) => {
+            try { return `${attr}="${f}?v=${fs.statSync(path.join(ROOT, 'public', f)).mtimeMs.toString(36)}"`; } catch { return m; }
+          }));
+        }
+        send(res, 200, headers, buf);
+      });
     });
   } catch (e) {
-    json(res, 500, { error: String(e.message || e) });
+    if (res.headersSent) return res.destroy();
+    if (e instanceof HttpError) return json(res, e.status, { error: e.message });
+    console.error('Error', req.method, req.url, e);
+    json(res, 500, { error: String(e.message || e).slice(0, 200) });
   }
 });
+// batas waktu: koneksi yang mengirim header/isi terlalu lambat diputus (mencegah koneksi menggantung / slowloris)
+server.headersTimeout = 20e3;
+server.requestTimeout = 120e3;
+server.keepAliveTimeout = 10e3;
 
 const port = Number(env.PORT) || 3000;
 server.listen(port, '127.0.0.1', async () => {

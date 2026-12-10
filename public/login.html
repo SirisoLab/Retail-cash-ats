@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Masuk · Retail ATS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#2a221c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Retail ATS">
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="loginpage">
+<main class="login-wrap">
+  <form class="login-card" id="loginForm" autocomplete="on" novalidate>
+    <div class="brandmark">
+      <div class="logo" aria-hidden="true"><span>A</span><i></i></div>
+      <div>
+        <h1>Retail <em>ATS</em></h1>
+        <div class="sub">Cek stok, harga &amp; diskon</div>
+      </div>
+    </div>
+    <label class="field">Username
+      <input id="lUser" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required autofocus>
+    </label>
+    <label class="field">Password
+      <span class="pwrap">
+        <input id="lPass" name="password" type="password" autocomplete="current-password" maxlength="200" required>
+        <button type="button" class="pwshow" id="lShow" aria-label="Tampilkan password">Lihat</button>
+      </span>
+    </label>
+    <div class="login-msg" id="lMsg" role="alert" aria-live="polite"></div>
+    <button class="btn primary login-btn" id="lBtn" type="submit">Masuk</button>
+    <p class="login-foot">Sesi tersimpan 30 hari di perangkat ini. Lupa password? Minta admin menggantinya di PC server.</p>
+    <button type="button" class="btn login-install" data-install hidden>Pasang sebagai aplikasi</button>
+  </form>
+</main>
+<script src="login.js"></script>
+<script src="pwa.js"></script>
+</body>
+</html>

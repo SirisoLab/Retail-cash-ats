@@ -4,3 +4,5 @@ node_modules/
 data/
 *.xlsx
 *.pdf
+# hasil ekspor harga (npm run export-harga)
+exports/

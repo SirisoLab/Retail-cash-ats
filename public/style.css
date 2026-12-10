@@ -294,6 +294,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border-radius: 6
 .t-sub { font-size: 11.5px; color: var(--muted); }
 .t-tot { font-size: 12px; margin-top: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .t-tot b { color: var(--text); }
+.t-tot:empty { display: none; }
 .t-copy { position: absolute; right: 10px; bottom: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 999px; font-size: 11px; font-weight: 600; padding: 2px 9px; opacity: 0; transition: opacity .12s; }
 .tile:hover .t-copy, .t-copy:focus { opacity: 1; }
 .t-copy:hover { color: var(--accent-ink); border-color: var(--accent); }
@@ -301,10 +302,64 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border-radius: 6
 .qtyin { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .qtyin input { width: 80px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card2); font-weight: 700; text-align: right; }
 .qtyin input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.d-ppnnote { margin-left: auto; font-size: 12px; color: var(--muted); }
+.d-ppnnote b { color: var(--text); font-weight: 600; }
+/* tombol Excl / Incl PPN di judul kartu harga */
+.ppnseg { margin-left: auto; display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--card2); text-transform: none; letter-spacing: 0; }
+.ppnseg button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 999px; cursor: pointer; }
+.ppnseg button:not(.on):hover { color: var(--text); }
+.ppnseg button.on { background: var(--accent); color: #fff; }
+/* koefisien di kartu harga + kotak ubah koefisien (berlaku per kategori / per produk) */
+.d-koef { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px; font-size: 12.5px; color: var(--muted); }
+.d-koef b { color: var(--text); font-size: 13.5px; }
+.d-koef .linkbtn { color: var(--accent-ink); font-weight: 600; text-decoration: none; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); }
+.koefbox { display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent-soft) 45%, var(--card)); }
+.kb-in { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
+.kb-in input { width: 74px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; font-size: 15px; font-weight: 700; text-align: right; }
+.kb-in input:focus, .kb-opt input[type=text]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.kb-opts { display: flex; flex-direction: column; gap: 6px; }
+.kb-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; cursor: pointer; }
+.kb-opt input[type=radio] { margin-top: 4px; accent-color: var(--accent); flex: none; }
+.kb-opt input[type=text] { width: 210px; max-width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: 600 12.5px/1 ui-monospace, Consolas, monospace; text-transform: uppercase; }
+.kb-opt small { display: block; color: var(--muted); font-size: 11.5px; }
+.kb-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kb-btns .linkbtn { margin-left: auto; font-size: 12px; color: var(--muted); }
+/* kartu diskon custom: kolom persen di dalam kartu */
+.tile.custom { border-style: dashed; }
+.tile.custom.off { opacity: 1; }
+.tile.custom.off .t-val { color: var(--muted); }
+.cdisc { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+.cdisc input { width: 70px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-weight: 700; font-size: 13px; text-align: right; }
+.cdisc input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cdisc span { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.tile.custom .t-val { margin-top: 2px; }
 
 /* ---------- toast ---------- */
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; max-width: min(560px, calc(100vw - 32px)); padding: 13px 18px; border-radius: 16px; background: var(--espresso); color: var(--on-dark); box-shadow: 0 16px 36px rgba(0, 0, 0, .3); font-size: 13.5px; white-space: pre-wrap; border-left: 4px solid var(--accent); }
 .toast.err { border-left-color: #f08a7e; }
+
+/* ---------- halaman login ---------- */
+.loginpage { min-height: 100vh; background: radial-gradient(1200px 600px at 15% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%), var(--espresso); }
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; box-sizing: border-box; }
+.login-card { width: 100%; max-width: 380px; box-sizing: border-box; padding: 28px 26px 22px; border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 14px; }
+.login-card .brandmark { margin-bottom: 6px; }
+.login-card h1 { color: var(--text); font-size: 20px; }
+.login-card h1 em { color: var(--accent); }
+.login-card .sub { color: var(--muted); }
+.login-install { align-self: center; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.field input { height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card2); color: var(--text); font: inherit; font-size: 15px; font-weight: 500; width: 100%; box-sizing: border-box; }
+.field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pwrap { position: relative; display: block; }
+.pwrap input { padding-right: 84px; }
+.pwshow { position: absolute; right: 6px; top: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.pwshow:hover { color: var(--text); background: var(--line2); }
+.login-msg { font-size: 13px; line-height: 1.4; }
+.login-msg:empty { display: none; }
+.login-msg.err { padding: 10px 12px; border-radius: 12px; background: var(--bad-soft); color: var(--bad); }
+.login-msg.info { padding: 10px 12px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); }
+.login-btn { justify-content: center; height: 46px; font-size: 15px; margin-top: 4px; }
+.login-foot { margin: 2px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
 
 /* ---------- responsif ---------- */
 @media (max-width: 1100px) {

@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Retail ATS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#2a221c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Retail ATS">
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
@@ -46,9 +53,11 @@
       <details class="menu" id="dataMenu">
         <summary class="btn">Data <span aria-hidden="true">▾</span></summary>
         <div class="menu-pop">
-          <button id="btnImport">Impor Excel PL…<small>Harga PL semua brand (file Harga PL + Disc)</small></button>
+          <button id="btnImport">Impor Excel PL…<small>File Harga PL + Disc, atau Price List resmi Schneider (PL tambahan)</small></button>
           <button id="btnImportManual">Impor PL manual…<small>CSV/Excel dengan kolom Kode &amp; Harga PL</small></button>
           <button id="btnCsv">Ekspor tabel ke CSV<small>Sesuai filter yang sedang aktif</small></button>
+          <button data-install hidden>Pasang sebagai aplikasi<small>Ikon Retail ATS di layar utama, buka tanpa browser</small></button>
+          <button id="btnLogout">Keluar<small id="whoami">Akhiri sesi di perangkat ini</small></button>
         </div>
       </details>
       <button id="btnSync" class="btn primary">
@@ -191,7 +200,9 @@
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="pricing.js"></script>
 <script src="app.js"></script>
 <script src="quick.js"></script>
+<script src="pwa.js"></script>
 </body>
 </html>
