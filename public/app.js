@@ -522,7 +522,7 @@ function poll() {
 // menu "Data": tutup setelah memilih / klik di luar
 document.addEventListener('click', (e) => {
   const m = $('dataMenu');
-  if (m.open && (!m.contains(e.target) || e.target.closest('.menu-pop button'))) m.open = false;
+  if (m.open && (!m.contains(e.target) || e.target.closest('.menu-pop button, .menu-pop a'))) m.open = false;
 });
 
 $('btnSync').onclick = async () => {
@@ -538,7 +538,7 @@ $('fileImport').onchange = async (e) => {
   $('importInfo').textContent = 'Mengimpor…';
   const r = await fetch('/api/import-pl', { method: 'POST', body: await f.arrayBuffer() });
   e.target.value = '';
-  if (!r.ok) { toast('Impor gagal: ' + (await r.text()), true); return; }
+  if (!r.ok) { toast('Impor gagal: ' + (await errText(r)), true, 12000); await refreshStatus(); return; }
   const x = await r.json();
   await refreshStatus();
   await loadProducts();
@@ -547,6 +547,12 @@ $('fileImport').onchange = async (e) => {
     : `Impor Excel PL selesai: ${fmt.format(x.count)} SKU, ${fmt.format(x.matched)} cocok dengan item Accurate.`);
 };
 
+// pesan error dari server ({error: "..."}), atau teksnya apa adanya
+async function errText(r) {
+  const t = await r.text();
+  try { return JSON.parse(t).error || t; } catch { return t || `HTTP ${r.status}`; }
+}
+
 // impor PL manual dari CSV / Excel (kolom "Kode" + "Harga PL")
 $('btnImportManual').onclick = () => $('fileManual').click();
 $('fileManual').onchange = async (e) => {
@@ -554,7 +560,7 @@ $('fileManual').onchange = async (e) => {
   if (!f) return;
   const r = await fetch('/api/import-manual-pl', { method: 'POST', body: await f.arrayBuffer() });
   e.target.value = '';
-  if (!r.ok) { toast('Impor gagal: ' + (await r.text()), true); return; }
+  if (!r.ok) { toast('Impor gagal: ' + (await errText(r)), true, 12000); return; }
   const x = await r.json();
   await loadProducts();
   await refreshStatus();

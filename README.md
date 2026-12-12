@@ -139,6 +139,22 @@ npm run user -- list
 - Anti CSRF (header khusus + cek Origin), Content-Security-Policy, X-Frame-Options, HSTS di HTTPS, batas ukuran upload
   (30 MB) & JSON, batas waktu koneksi, dan hanya file di `public/` yang bisa dibuka (tanpa file tersembunyi).
 
+## Template impor PL manual
+
+Untuk mengunduh template, buka **Data ▾ Unduh template PL manual**. File Excel itu berisi semua produk aktif. Produk yang
+belum punya harga ada di atas, dan kolom *PL sekarang* menampilkan harga yang berlaku saat ini.
+
+1. Isi kolom **Harga PL** dengan PL dasar (sebelum koefisien dan diskon). Baris yang dikosongkan dilewati.
+2. Unggah lewat **Data ▾ Impor PL manual…**.
+
+Kolom selain *Kode* dan *Harga PL* hanya berisi informasi. File impor buatan sendiri juga bisa dipakai, asal punya kolom
+*Kode* dan *Harga PL* (CSV atau Excel).
+
+Kedua menu impor saling menolak file yang salah: *Impor Excel PL* menolak file yang tidak memuat sheet harga PL yang
+dikenali (termasuk file PL manual), dan *Impor PL manual* menolak file "Harga PL + Disc" atau Price List Schneider. Daftar
+harga yang ada tidak diubah bila impor ditolak. Setiap kali *Impor Excel PL* berhasil, daftar sebelumnya disimpan ke
+`data/pl.previous.json`.
+
 ## Ekspor semua harga ke Excel
 
 ```powershell

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import XLSX from 'xlsx';
 import { ROOT, loadConfig } from './store.js';
 import { brandFromName } from './matcher.js';
 
@@ -58,4 +59,45 @@ export function priceRow(it, P) {
     plKoef: { exclPpn: plkExcl, inclPpn: incl(plkExcl) },
     tiers: P.cfg.tierNames.map((name, i) => ({ name, discount: p.disc[i], exclPpn: p.tiers[i], inclPpn: incl(p.tiers[i]) })),
   };
+}
+
+// Template impor PL manual (Data ▾ Impor PL manual). Sheet pertama dibaca oleh parseSimpleTable:
+// kolom "Kode" (header pertama yang memuat kode/code/sku) dan "Harga PL" (header pertama yang memuat PL).
+// Kolom lain hanya informasi dan diabaikan saat impor; baris dengan Harga PL kosong dilewati.
+// Isi: semua item aktif, yang belum punya harga PL di atas.
+export function manualTemplateXlsx(products, P) {
+  const list = products.filter((x) => !x.suspended).map((x) => {
+    const b = P.brands.get(x.brand) || P.brands.get('umum');
+    const base = x.manual ?? x.pl ?? null;
+    const src = base == null ? '' : x.manual != null ? 'manual' : x.plSrc === 'pl2' ? 'PL tambahan' : 'Excel PL';
+    return [x.no, x.name, b?.name || x.brand, null, base, src, x.stock];
+  });
+  list.sort((a, b) => (a[4] == null ? 0 : 1) - (b[4] == null ? 0 : 1) || String(a[2]).localeCompare(String(b[2])) || String(a[0]).localeCompare(String(b[0])));
+  const head = ['Kode', 'Nama', 'Brand', 'Harga PL', 'PL sekarang (info)', 'Sumber PL sekarang', 'Stok'];
+  const ws = XLSX.utils.aoa_to_sheet([head, ...list]);
+  ws['!cols'] = [22, 70, 14, 14, 16, 18, 8].map((wch) => ({ wch }));
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: list.length, c: head.length - 1 } }) };
+  for (let r = 1; r <= list.length; r++) {
+    const c = ws[XLSX.utils.encode_cell({ r, c: 4 })];
+    if (c && c.t === 'n') c.z = '#,##0';
+  }
+  const help = XLSX.utils.aoa_to_sheet([
+    ['Cara mengisi template PL manual'],
+    [],
+    ['1', 'Isi kolom "Harga PL" (kolom D) dengan harga PL dasar, sebelum koefisien dan diskon. Angka saja, tanpa "Rp" dan titik.'],
+    ['2', 'Baris yang kolom Harga PL-nya kosong dilewati, jadi cukup isi produk yang mau diberi / diubah harganya. Baris lain boleh dihapus.'],
+    ['3', 'Jangan ubah judul kolom dan isi kolom Kode. Kolom Nama, Brand, PL sekarang, Sumber, dan Stok hanya informasi.'],
+    ['4', 'Simpan, lalu di aplikasi: Data ▾ Impor PL manual… dan pilih file ini (.xlsx atau .csv).'],
+    [],
+    ['Catatan'],
+    ['', 'Harga PL manual mengalahkan harga dari Excel PL dan PL tambahan untuk produk itu.'],
+    ['', 'Produk yang belum punya harga ada di bagian atas sheet "Isi harga" (kolom "PL sekarang" kosong).'],
+    ['', 'Harga yang sama dengan harga otomatis dari Excel PL tidak disimpan sebagai manual.'],
+    ['', 'Menghapus harga manual satu produk: kosongkan di kolom "Harga PL (dasar)" pada tabel aplikasi.'],
+  ]);
+  help['!cols'] = [{ wch: 8 }, { wch: 110 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Isi harga');
+  XLSX.utils.book_append_sheet(wb, help, 'Petunjuk');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }

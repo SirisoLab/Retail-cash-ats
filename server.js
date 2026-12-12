@@ -5,11 +5,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { AccurateClient } from './src/accurate.js';
 import { ROOT, DATA_DIR, readJson, writeJson, loadConfig } from './src/store.js';
-import { parseWorkbook, parseSimpleTable, parseSchneiderPriceList, normalizeKey } from './src/importer.js';
+import { parseWorkbook, parseSimpleTable, parseSchneiderPriceList, inspectWorkbook, normalizeKey } from './src/importer.js';
 import { matchItems } from './src/matcher.js';
 import { login, sessionUser, destroySession, hasUsers } from './src/auth.js';
 import { keyFromRequest, checkKey, setRateLimit } from './src/apikeys.js';
-import { buildProducts, makePricing, priceRow, PPN_RATE } from './src/catalog.js';
+import { buildProducts, makePricing, priceRow, PPN_RATE, manualTemplateXlsx } from './src/catalog.js';
 
 // ---- .env ----
 function loadEnv() {
@@ -527,8 +527,21 @@ const server = http.createServer(async (req, res) => {
       writeJson('manual-pl.json', manual);
       return json(res, 200, { ok: true, manual: manual[id] ?? null });
     }
+    if (url.pathname === '/api/template-pl-manual' && req.method === 'GET') {
+      const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+      return send(res, 200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': `attachment; filename="Template PL manual ${day}.xlsx"`,
+        'Cache-Control': 'no-store',
+      }, manualTemplateXlsx(products(), pricing()));
+    }
     if (url.pathname === '/api/import-manual-pl' && req.method === 'POST') {
-      const rows = parseSimpleTable(await readBody(req, LIMIT_FILE));
+      const buf = await readBody(req, LIMIT_FILE);
+      const k = inspectWorkbook(buf);
+      if (k.plSheets.length) throw new HttpError(400, `File ini adalah "Harga PL + Disc" (sheet ${k.plSheets.join(', ')}). Unggah lewat Data ▾ Impor Excel PL, bukan Impor PL manual. Tidak ada yang diubah.`);
+      if (parseSchneiderPriceList(buf)) throw new HttpError(400, 'File ini adalah Price List resmi Schneider. Unggah lewat Data ▾ Impor Excel PL. Tidak ada yang diubah.');
+      const rows = parseSimpleTable(buf);
+      if (!rows.length) throw new HttpError(400, 'Tidak ada baris dengan kolom Kode dan Harga PL yang terisi. Unduh templatenya di Data ▾ Unduh template PL manual.');
       const r = importManual(rows);
       return json(res, 200, { rows: rows.length, updated: r.updated, same: r.same, notFound: r.notFound.slice(0, 30), notFoundCount: r.notFound.length, ambiguous: r.ambiguous.slice(0, 30), ambiguousCount: r.ambiguous.length });
     }
@@ -542,6 +555,16 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { kind: 'extra', title: plx.title, count: plx.entries.length, matched: plx.matched, added: plx.added });
       }
       const { entries, report } = parseWorkbook(buf);
+      // Pengaman: file yang tidak memuat harga PL satu pun (format lain, atau file PL manual yang salah menu)
+      // ditolak, supaya daftar harga yang ada tidak terganti kosong.
+      if (!entries.length) {
+        const k = inspectWorkbook(buf);
+        const sheets = k.sheets.slice(0, 6).join(', ') + (k.sheets.length > 6 ? ', …' : '');
+        throw new HttpError(400, k.manualLike
+          ? `File ini berformat PL manual (kolom Kode & Harga PL). Unggah lewat Data ▾ Impor PL manual, bukan Impor Excel PL. Harga yang ada tidak diubah.`
+          : `File ini tidak berisi daftar harga PL yang dikenali (sheet: ${sheets}). Yang diterima: file "Harga PL + Disc" (sheet Schneider, FORT, Vinsa, …) atau Price List resmi Schneider. Harga yang ada tidak diubah.`);
+      }
+      if (pl.entries.length) writeJson('pl.previous.json', pl); // cadangan daftar sebelumnya, untuk jaga-jaga
       pl = { entries, report, importedAt: new Date().toISOString(), ambiguous: 0 };
       rematch();
       return json(res, 200, { count: entries.length, report, matched: Object.keys(matches).length, ambiguous: pl.ambiguous });

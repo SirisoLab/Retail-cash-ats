@@ -24,6 +24,18 @@ export function normalizeKey(s) {
   return String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+// Kenali jenis file yang diunggah, supaya menu impor yang salah bisa ditolak sebelum data lama tertimpa.
+// plSheets   : sheet yang dikenali sebagai "Harga PL + Disc" (Schneider, FORT, Vinsa, ...)
+// manualLike : sheet pertama berjudul kolom "Kode" + "Harga PL" (template PL manual)
+export function inspectWorkbook(buffer) {
+  const wb = XLSX.read(buffer, { type: 'buffer', sheetRows: 2 });
+  const plSheets = wb.SheetNames.filter((n) => SHEETS.some((d) => d.match.test(n)));
+  const first = wb.Sheets[wb.SheetNames[0]];
+  const head = first ? (XLSX.utils.sheet_to_json(first, { header: 1, defval: null })[0] || []).map((x) => String(x ?? '').trim()) : [];
+  const manualLike = !plSheets.includes(wb.SheetNames[0]) && head.some((h) => /kode|code|sku/i.test(h)) && head.some((h) => /\bpl\b|harga pl/i.test(h));
+  return { sheets: wb.SheetNames, plSheets, manualLike };
+}
+
 // Tabel sederhana (CSV / Excel) berisi kolom kode & harga PL -> [{code, price}]
 // Header dikenali dari teks ("Kode"/"SKU" dan "PL"/"Harga"); tanpa header dipakai kolom 1 dan 2.
 export function parseSimpleTable(buffer) {
